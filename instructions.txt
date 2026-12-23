@@ -1,0 +1,3 @@
+$rawJson = '{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"messages":[{"from":"584240000000","text":{"body":"Hola vedeX, prueba rapida"}}]}}]}]}'
+
+Invoke-RestMethod -Uri "insertar mensaje aqui" -Method POST -Headers @{ "X-Vedex-Simulate" = "1" } -ContentType "application/json" -Body $rawJson
