@@ -8,7 +8,7 @@ VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "vedex2026")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 SYSTEM_PROMPT = (
     "Eres vedeX, un asistente técnico directo, claro y resolutivo. "
@@ -75,6 +75,9 @@ def verify_webhook():
 @app.route("/webhook", methods=["POST"])
 def webhook_post():
     data = request.get_json(silent=True) or {}
+    import json
+if isinstance(data, str):
+    data = json.loads(data)
     simulate_only = request.headers.get("X-Vedex-Simulate") == "1"
 
     try:
