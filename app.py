@@ -58,6 +58,25 @@ def enviar_whatsapp(to_number: str, mensaje: str) -> dict:
     return {"status_code": resp.status_code, "body": resp.text}
 
 
+def _parse_json_payload() -> dict:
+    raw = request.get_data(as_text=True)
+    if not raw:
+        data = request.get_json(silent=True)
+    else:
+        data = raw
+
+    for _ in range(3):
+        if isinstance(data, str):
+            data = data.strip()
+            if not data:
+                return {}
+            data = json.loads(data)
+        else:
+            break
+
+    return data if isinstance(data, dict) else {}
+
+
 @app.route("/", methods=["GET"])
 def health():
     return jsonify({"status": "ok", "service": "vedexwebhook"}), 200
@@ -75,29 +94,29 @@ def verify_webhook():
 
 @app.route("/webhook", methods=["POST"])
 def webhook_post():
-    data = request.get_json(silent=True) or {}
-    if isinstance(data, str):
-        data = json.loads(data)
-
     simulate_only = request.headers.get("X-Vedex-Simulate") == "1"
 
     try:
-        entries = data.get("entry", [])
-        if not entries:
+        data = _parse_json_payload()
+        if not data:
+            return jsonify({"status": "ignored", "reason": "empty_or_invalid_json"}), 200
+
+        entries = data.get("entry") or []
+        if not isinstance(entries, list) or not entries:
             return jsonify({"status": "ignored", "reason": "no_entry"}), 200
 
-        changes = entries[0].get("changes", [])
-        if not changes:
+        changes = (entries[0] or {}).get("changes") or []
+        if not isinstance(changes, list) or not changes:
             return jsonify({"status": "ignored", "reason": "no_changes"}), 200
 
-        value = changes[0].get("value", {})
-        messages = value.get("messages", [])
-        if not messages:
+        value = (changes[0] or {}).get("value") or {}
+        messages = value.get("messages") or []
+        if not isinstance(messages, list) or not messages:
             return jsonify({"status": "ignored", "reason": "no_messages"}), 200
 
-        msg = messages[0]
-        from_number = msg.get("from", "")
-        texto = (msg.get("text") or {}).get("body", "").strip()
+        msg = messages[0] or {}
+        from_number = str(msg.get("from", ""))
+        texto = str((msg.get("text") or {}).get("body", "")).strip()
         if not texto:
             return jsonify({"status": "ignored", "reason": "empty_text"}), 200
 
