@@ -4,96 +4,108 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "vedex2026")
+VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "vedex2026")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
+PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-# --- SOLO PARA PRUEBA RÁPIDA (REVOCAR LUEGO) ---
-GEMINI_API_KEY = "AQ.Ab8RN6KviRc9PPKGBFYibPomRRB6fcxOrgt1C0iI_OYr4i4zpA"
-WHATSAPP_TOKEN = "EAA8gwZCP39B8BTfqZCNWAjzD9ZB250ZCnMVw8nCfnfSHqNhwcnJwSioctaiPPKNzjRkWNLs7UJLhZBHRhVZBm9UruUgB0PYu8OxlKXJqBRmDxZBW1ZBw7ZCSrmLkCRMGtPv0vmx4jT4PMhy25O1GFBoFyAeBf4dTBZBt6ibRY1e2utQlECnBugApTLJfHFs2IX9P3G3oy9qSJWMPpNvWq4CceiHMeXZBBh7U0JZAdWZCf5JoZBjCPZClUV0dgfYBZAVePgamxSZAJ8LjIncVALdnqfMaws79QJQZDZD"
-PHONE_NUMBER_ID = "1500015603198523"
-# ----------------------------------------------
-
-GEMINI_MODEL = "gemini-3.5-flash-lite"
-GRAPH_VERSION = "v27.0"
+SYSTEM_PROMPT = (
+    "Eres vedeX, un asistente técnico directo, claro y resolutivo. "
+    "Responde en español conciso."
+)
 
 
 def generar_respuesta_gemini(texto_usuario: str) -> str:
+    if not GEMINI_API_KEY:
+        return "[ERROR] Falta GEMINI_API_KEY en Environment Variables de Render."
+
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
     payload = {
-        "contents": [
-            {
-                "parts": [
-                    {
-                        "text": (
-                            "Eres el asistente de vedeX. Responde breve, claro y útil "
-                            f"a este mensaje de WhatsApp: {texto_usuario}"
-                        )
-                    }
-                ]
-            }
-        ]
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": texto_usuario}]}],
     }
-    resp = requests.post(url, json=payload, timeout=20)
+    resp = requests.post(url, json=payload, timeout=25)
     resp.raise_for_status()
     data = resp.json()
-    candidatos = data.get("candidates", [])
-    if not candidatos:
-        return "Recibí tu mensaje en vedeX, pero no pude generar respuesta ahorita."
-    partes = candidatos[0].get("content", {}).get("parts", [])
-    return "".join(p.get("text", "") for p in partes).strip() or "Mensaje recibido."
+    candidates = data.get("candidates", [])
+    if not candidates:
+        return "[VACIO] Gemini no devolvió candidatos."
+    parts = candidates[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts).strip() or "[VACIO]"
 
 
-def enviar_whatsapp(to_phone: str, mensaje: str) -> None:
-    url = f"https://graph.facebook.com/{GRAPH_VERSION}/{PHONE_NUMBER_ID}/messages"
+def enviar_whatsapp(to_number: str, mensaje: str) -> dict:
+    if not WHATSAPP_TOKEN or not PHONE_NUMBER_ID:
+        return {"skipped": True, "reason": "Falta WHATSAPP_TOKEN o PHONE_NUMBER_ID"}
+
+    url = f"https://graph.facebook.com/v22.0/{PHONE_NUMBER_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json",
     }
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_phone,
+        "to": to_number,
         "type": "text",
-        "text": {"body": mensaje[:4000]},
+        "text": {"body": mensaje},
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=20)
-    print("GRAPH_RESP:", resp.status_code, resp.text, flush=True)
+    return {"status_code": resp.status_code, "body": resp.text}
 
 
-@app.route("/webhook", methods=["GET", "POST"])
-def webhook():
-    if request.method == "GET":
-        mode = request.args.get("hub.mode")
-        token = request.args.get("hub.verify_token")
-        challenge = request.args.get("hub.challenge")
-        if mode == "subscribe" and token == VERIFY_TOKEN:
-            return challenge, 200
-        return "Forbidden", 403
+@app.route("/", methods=["GET"])
+def health():
+    return jsonify({"status": "ok", "service": "vedexwebhook"}), 200
 
+
+@app.route("/webhook", methods=["GET"])
+def verify_webhook():
+    mode = request.args.get("hub.mode")
+    token = request.args.get("hub.verify_token")
+    challenge = request.args.get("hub.challenge")
+    if mode == "subscribe" and token == VERIFY_TOKEN:
+        return challenge, 200
+    return "Forbidden", 403
+
+
+@app.route("/webhook", methods=["POST"])
+def webhook_post():
     data = request.get_json(silent=True) or {}
-    print("PAYLOAD:", data, flush=True)
+    simulate_only = request.headers.get("X-Vedex-Simulate") == "1"
 
     try:
-        for entry in data.get("entry", []):
-            for change in entry.get("changes", []):
-                value = change.get("value", {})
-                messages = value.get("messages", [])
-                for msg in messages:
-                    if msg.get("type") != "text":
-                        continue
-                    remitente = msg.get("from")
-                    texto = (msg.get("text") or {}).get("body", "").strip()
-                    if not remitente or not texto:
-                        continue
-                    respuesta = generar_respuesta_gemini(texto)
-                    enviar_whatsapp(remitente, respuesta)
+        entries = data.get("entry", [])
+        changes = entries[0].get("changes", [])
+        value = changes[0].get("value", {})
+        messages = value.get("messages", [])
+        if not messages:
+            return jsonify({"status": "ignored", "reason": "no_messages"}), 200
+
+        msg = messages[0]
+        from_number = msg.get("from", "")
+        texto = (msg.get("text") or {}).get("body", "").strip()
+        if not texto:
+            return jsonify({"status": "ignored", "reason": "empty_text"}), 200
+
+        reply = generar_respuesta_gemini(texto)
+        print(f"SIMULATED={simulate_only} FROM={from_number} REPLY={reply}", flush=True)
+
+        wa_result = {"skipped": True, "reason": "simulated_mode"}
+        if not simulate_only:
+            wa_result = enviar_whatsapp(from_number, reply)
+
+        return jsonify({
+            "status": "ok",
+            "simulated": simulate_only,
+            "from": from_number,
+            "gemini_reply": reply,
+            "whatsapp_result": wa_result,
+        }), 200
+
     except Exception as exc:
-        print("ERROR_WEBHOOK:", repr(exc), flush=True)
-
-    return jsonify({"status": "received"}), 200
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    app.run(host="0.0.0.0", port=port)
+        print(f"ERROR_WEBHOOK: {exc}", flush=True)
+        return jsonify({"status": "error", "detail": str(exc)}), 500
