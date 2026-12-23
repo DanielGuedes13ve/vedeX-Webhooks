@@ -1,10 +1,11 @@
+import json
 import os
 import requests
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "vedex2026")
+VERIFY_TOKEN = os.getenv("verifytoken") or os.getenv("VERIFY_TOKEN", "vedex2026")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
@@ -75,14 +76,20 @@ def verify_webhook():
 @app.route("/webhook", methods=["POST"])
 def webhook_post():
     data = request.get_json(silent=True) or {}
-    import json
-if isinstance(data, str):
-    data = json.loads(data)
+    if isinstance(data, str):
+        data = json.loads(data)
+
     simulate_only = request.headers.get("X-Vedex-Simulate") == "1"
 
     try:
         entries = data.get("entry", [])
+        if not entries:
+            return jsonify({"status": "ignored", "reason": "no_entry"}), 200
+
         changes = entries[0].get("changes", [])
+        if not changes:
+            return jsonify({"status": "ignored", "reason": "no_changes"}), 200
+
         value = changes[0].get("value", {})
         messages = value.get("messages", [])
         if not messages:
