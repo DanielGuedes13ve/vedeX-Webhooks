@@ -9,7 +9,7 @@ VERIFY_TOKEN = os.getenv("verifytoken") or os.getenv("VERIFY_TOKEN", "vedex2026"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 SYSTEM_PROMPT = (
     "Eres vedeX, un asistente técnico directo, claro y resolutivo. "
@@ -30,12 +30,14 @@ def generar_respuesta_gemini(texto_usuario: str) -> str:
         "contents": [{"role": "user", "parts": [{"text": texto_usuario}]}],
     }
     resp = requests.post(url, json=payload, timeout=25)
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        return f"[GEMINI_HTTP_{resp.status_code}] {resp.text[:400]}"
+
     data = resp.json()
     candidates = data.get("candidates", [])
     if not candidates:
         return "[VACIO] Gemini no devolvió candidatos."
-    parts = candidates[0].get("content", {}).get("parts", [])
+    parts = (candidates[0].get("content") or {}).get("parts") or []
     return "".join(p.get("text", "") for p in parts).strip() or "[VACIO]"
 
 
@@ -60,10 +62,7 @@ def enviar_whatsapp(to_number: str, mensaje: str) -> dict:
 
 def _parse_json_payload() -> dict:
     raw = request.get_data(as_text=True)
-    if not raw:
-        data = request.get_json(silent=True)
-    else:
-        data = raw
+    data = raw if raw else request.get_json(silent=True)
 
     for _ in range(3):
         if isinstance(data, str):
